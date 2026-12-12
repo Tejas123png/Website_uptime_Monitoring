@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"uptime-monitor/internal/database"
 	"uptime-monitor/internal/handlers"
+	"uptime-monitor/internal/monitor"
 )
 
 func main() {
@@ -21,7 +23,8 @@ func main() {
 	}
 	defer pool.Close()
 
-	websiteHandler := handlers.NewWebsiteHandler(pool)
+	httpClient := monitor.NewHTTPClient(10 * time.Second)
+	websiteHandler := handlers.NewWebsiteHandler(pool, httpClient)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +37,8 @@ func main() {
 	mux.HandleFunc("GET /api/websites", websiteHandler.GetWebsites)
 	mux.HandleFunc("GET /api/websites/{id}", websiteHandler.GetWebsiteByID)
 	mux.HandleFunc("DELETE /api/websites/{id}", websiteHandler.DeleteWebsite)
+	mux.HandleFunc("GET /api/websites/{id}/results", websiteHandler.GetWebsiteResults)
+	mux.HandleFunc("POST /api/monitor/run", websiteHandler.RunMonitor)
 
 	port := os.Getenv("PORT")
 	if port == "" {

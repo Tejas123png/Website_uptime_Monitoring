@@ -30,7 +30,7 @@ func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("failed to create connection pool: %w", err)
 	}
 
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	pingCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
 	if err := pool.Ping(pingCtx); err != nil {
@@ -146,4 +146,43 @@ func SaveMonitoringResult(ctx context.Context, pool *pgxpool.Pool, res models.Mo
 	}
 
 	return res, nil
+}
+
+// GetMonitoringResultsByWebsiteID returns check history for a website, newest first.
+func GetMonitoringResultsByWebsiteID(ctx context.Context, pool *pgxpool.Pool, websiteID int64) ([]models.MonitoringResult, error) {
+	const query = `
+		SELECT id, website_id, status, status_code, response_time_ms, error_message, checked_at
+		FROM monitoring_results
+		WHERE website_id = $1
+		ORDER BY checked_at DESC, id DESC
+	`
+
+	rows, err := pool.Query(ctx, query, websiteID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query monitoring results: %w", err)
+	}
+	defer rows.Close()
+
+	results := make([]models.MonitoringResult, 0)
+	for rows.Next() {
+		var r models.MonitoringResult
+		if err := rows.Scan(
+			&r.ID,
+			&r.WebsiteID,
+			&r.Status,
+			&r.StatusCode,
+			&r.ResponseTimeMs,
+			&r.ErrorMessage,
+			&r.CheckedAt,
+		); err != nil {
+			return nil, fmt.Errorf("failed to scan monitoring result: %w", err)
+		}
+		results = append(results, r)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating monitoring result rows: %w", err)
+	}
+
+	return results, nil
 }

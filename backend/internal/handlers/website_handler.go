@@ -15,11 +15,15 @@ import (
 )
 
 type WebsiteHandler struct {
-	pool *pgxpool.Pool
+	pool       *pgxpool.Pool
+	httpClient *http.Client
 }
 
-func NewWebsiteHandler(pool *pgxpool.Pool) *WebsiteHandler {
-	return &WebsiteHandler{pool: pool}
+func NewWebsiteHandler(pool *pgxpool.Pool, httpClient *http.Client) *WebsiteHandler {
+	return &WebsiteHandler{
+		pool:       pool,
+		httpClient: httpClient,
+	}
 }
 
 type createWebsiteRequest struct {
@@ -122,6 +126,63 @@ func (h *WebsiteHandler) DeleteWebsite(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]string{
 		"message": "website deleted",
+	})
+}
+
+func (h *WebsiteHandler) RunMonitor(w http.ResponseWriter, r *http.Request) {
+	results, err := monitor.CheckAllWebsites(r.Context(), h.pool, h.httpClient, 5)
+	if err != nil {
+		log.Printf("RunMonitor error: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to run monitoring checks")
+		return
+	}
+
+	upCount := 0
+	downCount := 0
+	for _, res := range results {
+		if res.Status == monitor.StatusUP {
+			upCount++
+		} else {
+			downCount++
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"total":   len(results),
+		"up":      upCount,
+		"down":    downCount,
+		"results": results,
+	})
+}
+
+func (h *WebsiteHandler) GetWebsiteResults(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid website ID")
+		return
+	}
+
+	if _, err := database.GetWebsiteByID(r.Context(), h.pool, id); err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "website not found")
+			return
+		}
+		log.Printf("GetWebsiteResults lookup error: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to fetch website")
+		return
+	}
+
+	results, err := database.GetMonitoringResultsByWebsiteID(r.Context(), h.pool, id)
+	if err != nil {
+		log.Printf("GetWebsiteResults error: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to fetch monitoring results")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"website_id": id,
+		"count":      len(results),
+		"results":    results,
 	})
 }
 
