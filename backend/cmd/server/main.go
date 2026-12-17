@@ -57,6 +57,7 @@ func main() {
 	mux.HandleFunc("GET /api/websites/{id}", websiteHandler.GetWebsiteByID)
 	mux.HandleFunc("DELETE /api/websites/{id}", websiteHandler.DeleteWebsite)
 	mux.HandleFunc("GET /api/websites/{id}/results", websiteHandler.GetWebsiteResults)
+	mux.HandleFunc("GET /api/websites/{id}/stats", websiteHandler.GetWebsiteStats)
 	mux.HandleFunc("POST /api/monitor/run", websiteHandler.RunMonitor)
 
 	port := os.Getenv("PORT")
@@ -66,7 +67,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:    ":" + port,
-		Handler: mux,
+		Handler: corsMiddleware(os.Getenv("CORS_ORIGIN"), mux),
 	}
 
 	serverErr := make(chan error, 1)
@@ -127,4 +128,23 @@ func loadEnv(path string) {
 			_ = os.Setenv(key, val)
 		}
 	}
+}
+
+func corsMiddleware(allowedOrigin string, next http.Handler) http.Handler {
+	if allowedOrigin == "" {
+		allowedOrigin = "http://localhost:5173"
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }

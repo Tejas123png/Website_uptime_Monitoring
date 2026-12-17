@@ -73,7 +73,7 @@ func (h *WebsiteHandler) CreateWebsite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *WebsiteHandler) GetWebsites(w http.ResponseWriter, r *http.Request) {
-	websites, err := database.GetWebsites(r.Context(), h.pool)
+	websites, err := database.GetWebsitesWithLatestStatus(r.Context(), h.pool)
 	if err != nil {
 		slog.Error("GetWebsites database error", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to fetch websites")
@@ -162,6 +162,12 @@ func (h *WebsiteHandler) GetWebsiteResults(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	hours, err := parseHoursQuery(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hours query parameter")
+		return
+	}
+
 	if _, err := database.GetWebsiteByID(r.Context(), h.pool, id); err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "website not found")
@@ -172,7 +178,7 @@ func (h *WebsiteHandler) GetWebsiteResults(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	results, err := database.GetMonitoringResultsByWebsiteID(r.Context(), h.pool, id)
+	results, err := database.GetMonitoringResultsByWebsiteIDFiltered(r.Context(), h.pool, id, hours)
 	if err != nil {
 		slog.Error("GetWebsiteResults database error", "website_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to fetch monitoring results")
@@ -184,6 +190,51 @@ func (h *WebsiteHandler) GetWebsiteResults(w http.ResponseWriter, r *http.Reques
 		"count":      len(results),
 		"results":    results,
 	})
+}
+
+func (h *WebsiteHandler) GetWebsiteStats(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid website ID")
+		return
+	}
+
+	hours, err := parseHoursQuery(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid hours query parameter")
+		return
+	}
+
+	if _, err := database.GetWebsiteByID(r.Context(), h.pool, id); err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "website not found")
+			return
+		}
+		slog.Error("GetWebsiteStats lookup error", "website_id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to fetch website")
+		return
+	}
+
+	stats, err := database.GetWebsiteStats(r.Context(), h.pool, id, hours)
+	if err != nil {
+		slog.Error("GetWebsiteStats database error", "website_id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to fetch website statistics")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func parseHoursQuery(r *http.Request) (int, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get("hours"))
+	if raw == "" {
+		return 0, nil
+	}
+	hours, err := strconv.Atoi(raw)
+	if err != nil || hours < 0 {
+		return 0, errors.New("invalid hours")
+	}
+	return hours, nil
 }
 
 func parseID(raw string) (int64, error) {

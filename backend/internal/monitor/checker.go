@@ -119,17 +119,15 @@ type CheckResult struct {
 	ErrorMessage   string
 }
 
-// DetermineStatus maps an HTTP status code to UP (200-499) or DOWN.
+// DetermineStatus maps an HTTP status code to UP (200-399) or DOWN.
 func DetermineStatus(statusCode int) string {
-	if statusCode >= 200 && statusCode <= 499 {
+	if statusCode >= 200 && statusCode <= 399 {
 		return StatusUP
 	}
 	return StatusDOWN
 }
 
-// CheckWebsite sends an HTTP GET request to targetURL using the provided context
-// and client, returning a CheckResult with UP/DOWN status, status code,
-// response time in ms, and any error message.
+// CheckWebsite validates targetURL against SSRF rules and checks its HTTP availability.
 func CheckWebsite(ctx context.Context, client *http.Client, targetURL string) CheckResult {
 	if _, err := ValidateTargetURL(targetURL); err != nil {
 		return CheckResult{
@@ -138,6 +136,10 @@ func CheckWebsite(ctx context.Context, client *http.Client, targetURL string) Ch
 		}
 	}
 
+	return performCheck(ctx, client, targetURL)
+}
+
+func performCheck(ctx context.Context, client *http.Client, targetURL string) CheckResult {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return CheckResult{
@@ -158,6 +160,15 @@ func CheckWebsite(ctx context.Context, client *http.Client, targetURL string) Ch
 		}
 	}
 	defer resp.Body.Close()
+
+	if strings.EqualFold(strings.TrimSpace(resp.Header.Get("x-railway-fallback")), "true") {
+		return CheckResult{
+			Status:         StatusDOWN,
+			StatusCode:     resp.StatusCode,
+			ResponseTimeMs: responseTimeMs,
+			ErrorMessage:   "Hosting provider fallback: Application not found",
+		}
+	}
 
 	return CheckResult{
 		Status:         DetermineStatus(resp.StatusCode),
