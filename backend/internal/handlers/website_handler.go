@@ -3,7 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -64,7 +64,7 @@ func (h *WebsiteHandler) CreateWebsite(w http.ResponseWriter, r *http.Request) {
 
 	website, err := database.CreateWebsite(r.Context(), h.pool, req.Name, req.URL)
 	if err != nil {
-		log.Printf("CreateWebsite error: %v", err)
+		slog.Error("CreateWebsite database error", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to create website")
 		return
 	}
@@ -75,7 +75,7 @@ func (h *WebsiteHandler) CreateWebsite(w http.ResponseWriter, r *http.Request) {
 func (h *WebsiteHandler) GetWebsites(w http.ResponseWriter, r *http.Request) {
 	websites, err := database.GetWebsites(r.Context(), h.pool)
 	if err != nil {
-		log.Printf("GetWebsites error: %v", err)
+		slog.Error("GetWebsites database error", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to fetch websites")
 		return
 	}
@@ -99,7 +99,7 @@ func (h *WebsiteHandler) GetWebsiteByID(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusNotFound, "website not found")
 			return
 		}
-		log.Printf("GetWebsiteByID error: %v", err)
+		slog.Error("GetWebsiteByID database error", "website_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to fetch website")
 		return
 	}
@@ -119,7 +119,7 @@ func (h *WebsiteHandler) DeleteWebsite(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "website not found")
 			return
 		}
-		log.Printf("DeleteWebsite error: %v", err)
+		slog.Error("DeleteWebsite database error", "website_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to delete website")
 		return
 	}
@@ -132,7 +132,7 @@ func (h *WebsiteHandler) DeleteWebsite(w http.ResponseWriter, r *http.Request) {
 func (h *WebsiteHandler) RunMonitor(w http.ResponseWriter, r *http.Request) {
 	results, err := monitor.CheckAllWebsites(r.Context(), h.pool, h.httpClient, 5)
 	if err != nil {
-		log.Printf("RunMonitor error: %v", err)
+		slog.Error("RunMonitor error", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to run monitoring checks")
 		return
 	}
@@ -167,14 +167,14 @@ func (h *WebsiteHandler) GetWebsiteResults(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusNotFound, "website not found")
 			return
 		}
-		log.Printf("GetWebsiteResults lookup error: %v", err)
+		slog.Error("GetWebsiteResults lookup error", "website_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to fetch website")
 		return
 	}
 
 	results, err := database.GetMonitoringResultsByWebsiteID(r.Context(), h.pool, id)
 	if err != nil {
-		log.Printf("GetWebsiteResults error: %v", err)
+		slog.Error("GetWebsiteResults database error", "website_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to fetch monitoring results")
 		return
 	}
@@ -198,7 +198,7 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(data); err != nil {
-		log.Printf("failed to encode JSON response: %v", err)
+		slog.Error("failed to encode JSON response", "error", err)
 	}
 }
 

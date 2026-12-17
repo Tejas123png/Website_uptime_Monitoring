@@ -111,3 +111,40 @@ func TestSchedulerPreventsOverlappingCycles(t *testing.T) {
 		t.Fatalf("expected 1..4 non-overlapping runs in 150ms, got %d", totalRuns.Load())
 	}
 }
+
+func TestSchedulerGracefulShutdownCancelsActiveTaskAndWaits(t *testing.T) {
+	started := make(chan struct{})
+	finished := make(chan struct{})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sched := New(15*time.Millisecond, func(taskCtx context.Context) error {
+		close(started)
+		<-taskCtx.Done()
+		time.Sleep(30 * time.Millisecond)
+		close(finished)
+		return taskCtx.Err()
+	})
+
+	schedDone := make(chan struct{})
+	go func() {
+		defer close(schedDone)
+		sched.Start(ctx)
+	}()
+
+	<-started
+	cancel()
+
+	select {
+	case <-schedDone:
+	case <-time.After(1 * time.Second):
+		t.Fatal("scheduler did not wait and exit cleanly after cancellation")
+	}
+
+	select {
+	case <-finished:
+	default:
+		t.Fatal("scheduler returned before active task finished cleaning up")
+	}
+}

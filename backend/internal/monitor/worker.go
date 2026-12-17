@@ -2,9 +2,10 @@ package monitor
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -17,11 +18,18 @@ const defaultMaxConcurrency = 5
 // CheckAllWebsites fetches all registered websites, checks them concurrently
 // using a bounded worker pool, and saves each result to the database.
 func CheckAllWebsites(ctx context.Context, pool *pgxpool.Pool, client *http.Client, maxConcurrency int) ([]models.MonitoringResult, error) {
+	cycleStart := time.Now()
+	slog.Info("monitoring cycle started")
+
 	websites, err := database.GetWebsites(ctx, pool)
 	if err != nil {
+		slog.Error("failed to fetch websites", "error", err)
 		return nil, err
 	}
+
+	slog.Info("websites fetched", "count", len(websites))
 	if len(websites) == 0 {
+		slog.Info("monitoring cycle completed", "total", 0, "up", 0, "down", 0, "duration_ms", time.Since(cycleStart).Milliseconds())
 		return []models.MonitoringResult{}, nil
 	}
 
@@ -46,6 +54,10 @@ func CheckAllWebsites(ctx context.Context, pool *pgxpool.Pool, client *http.Clie
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+
 				checkCtx := ctx
 				var cancel context.CancelFunc
 				if client.Timeout > 0 {
@@ -55,6 +67,33 @@ func CheckAllWebsites(ctx context.Context, pool *pgxpool.Pool, client *http.Clie
 				check := CheckWebsite(checkCtx, client, j.website.URL)
 				if cancel != nil {
 					cancel()
+				}
+
+				// Do not record a false DOWN outage if the check was aborted due to shutdown.
+				if ctx.Err() != nil {
+					slog.Info("website check cancelled during shutdown", "website_id", j.website.ID, "url", j.website.URL)
+					return
+				}
+
+				if check.Status == StatusUP {
+					slog.Info("website check completed",
+						"website_id", j.website.ID,
+						"name", j.website.Name,
+						"url", j.website.URL,
+						"status", check.Status,
+						"status_code", check.StatusCode,
+						"response_time_ms", check.ResponseTimeMs,
+					)
+				} else {
+					slog.Warn("website check failed",
+						"website_id", j.website.ID,
+						"name", j.website.Name,
+						"url", j.website.URL,
+						"status", check.Status,
+						"status_code", check.StatusCode,
+						"response_time_ms", check.ResponseTimeMs,
+						"error", check.ErrorMessage,
+					)
 				}
 
 				record := models.MonitoringResult{
@@ -73,7 +112,7 @@ func CheckAllWebsites(ctx context.Context, pool *pgxpool.Pool, client *http.Clie
 
 				saved, saveErr := database.SaveMonitoringResult(ctx, pool, record)
 				if saveErr != nil {
-					log.Printf("failed to save monitoring result for website %d (%s): %v", j.website.ID, j.website.URL, saveErr)
+					slog.Error("failed to save monitoring result", "website_id", j.website.ID, "url", j.website.URL, "error", saveErr)
 					results[j.index] = record
 					continue
 				}
@@ -83,10 +122,32 @@ func CheckAllWebsites(ctx context.Context, pool *pgxpool.Pool, client *http.Clie
 	}
 
 	for i, site := range websites {
-		jobs <- job{index: i, website: site}
+		select {
+		case jobs <- job{index: i, website: site}:
+		case <-ctx.Done():
+			close(jobs)
+			wg.Wait()
+			return results, ctx.Err()
+		}
 	}
 	close(jobs)
 
 	wg.Wait()
-	return results, nil
+
+	upCount, downCount := 0, 0
+	for _, r := range results {
+		if r.Status == StatusUP {
+			upCount++
+		} else if r.Status == StatusDOWN {
+			downCount++
+		}
+	}
+	slog.Info("monitoring cycle completed",
+		"total", len(websites),
+		"up", upCount,
+		"down", downCount,
+		"duration_ms", time.Since(cycleStart).Milliseconds(),
+	)
+
+	return results, ctx.Err()
 }
