@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"uptime-monitor/internal/database"
 	"uptime-monitor/internal/handlers"
 	"uptime-monitor/internal/monitor"
+	"uptime-monitor/internal/scheduler"
 )
 
 func main() {
@@ -25,6 +27,16 @@ func main() {
 
 	httpClient := monitor.NewHTTPClient(10 * time.Second)
 	websiteHandler := handlers.NewWebsiteHandler(pool, httpClient)
+
+	sched := scheduler.New(scheduler.IntervalFromEnv("MONITOR_INTERVAL"), func(ctx context.Context) error {
+		results, err := monitor.CheckAllWebsites(ctx, pool, httpClient, 5)
+		if err != nil {
+			return err
+		}
+		slog.Info("monitoring cycle finished", "checked", len(results))
+		return nil
+	})
+	go sched.Start(ctx)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
